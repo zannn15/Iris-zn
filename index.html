@@ -3,227 +3,91 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>I.R.I.S. TACTICAL SYSTEM</title>
-  
+  <title>I.R.I.S. TACTICAL - BACK CAM</title>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils"></script>
-
   <style>
-    body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; text-transform: uppercase; color: #0ffff; }
-    
-    #canvas_container { position: relative; width: 100vw; height: 100vh; }
-    canvas { width: 100%; height: 100%; object-fit: cover; }
-    #input_video { display: none; }
-
-    /* HUD Overlay Text */
-    .hud-text { position: absolute; z-index: 10; text-shadow: 0 0 5px #0ffff; pointer-events: none; font-size: 12px;}
-    .tl { top: 20px; left: 20px; border-left: 2px solid #0ffff; padding-left: 5px;}
-    .tr { top: 20px; right: 20px; text-align: right; border-right: 2px solid #0ffff; padding-right: 5px;}
-    .bl { bottom: 20px; left: 20px; font-size: 10px; opacity: 0.7;}
-
-    /* Alert Box ala Ejen Ali */
-    #alert-box {
+    body { margin: 0; background: #000; overflow: hidden; font-family: monospace; color: #0ffff; }
+    canvas { width: 100vw; height: 100vh; object-fit: cover; }
+    #v { display: none; }
+    .hud { position: absolute; z-index: 10; pointer-events: none; text-shadow: 0 0 5px #0ffff; }
+    #btn-start { 
       position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-      color: #ff0000; font-size: 24px; font-weight: bold; text-align: center;
-      border: 3px solid #ff0000; padding: 20px; background: rgba(255,0,0,0.2);
-      display: none; z-index: 100; text-shadow: 0 0 10px #ff0000;
-      animation: blink 0.4s infinite;
+      padding: 15px 30px; background: #0ffff; color: #000; border: none; font-weight: bold;
+      z-index: 100; cursor: pointer; border-radius: 5px;
     }
-    @keyframes blink { 0% {opacity:1} 50% {opacity:0} 100% {opacity:1} }
-
-    /* Global Screen Scanlines Effect */
-    body::after {
-      content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-      background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.15) 50%);
-      background-size: 100% 4px; z-index: 20; pointer-events: none;
+    #alert {
+      position: absolute; top: 20%; left: 50%; transform: translateX(-50%);
+      color: red; font-size: 20px; border: 2px solid red; padding: 10px;
+      display: none; background: rgba(255,0,0,0.2); animation: blink 0.3s infinite;
     }
+    @keyframes blink { 0% {opacity:1} 50% {opacity:0} }
   </style>
 </head>
 <body>
 
-  <div id="alert-box">! WARNING !<br>ATTACK PREDICTED</div>
-
-  <div id="canvas_container">
-    <div class="hud-text tl">
-      M.A.T.A. INTEL v1.0<br>
-      AGENT: ALI PROTOCOL<br>
-      SYSTEM: ONLINE
-    </div>
-    <div class="hud-text tr">
-      THREAT LEVEL: <span id="threat-level" style="color:#0f0">LOW</span><br>
-      CORE_TEMP: NOMINAL<br>
-      ANALYSIS_MODE: POSE_RECOG
-    </div>
-    <div class="hud-text bl">
-      //DATA_STREAM_ACTIVE...<br>
-      //BIOMETRIC_SCAN_RUNNING...<br>
-      //TARGET_LOCK: <span id="target-status">SEARCHING</span>
-    </div>
-
-    <video id="input_video" playsinline></video>
-    <canvas id="output_canvas"></canvas>
-  </div>
+  <button id="btn-start">ACTIVATE I.R.I.S.</button>
+  <div id="alert">! THREAT DETECTED !</div>
+  <div class="hud" style="top:10px; left:10px;">IRIS_OS v2.0<br>MODE: TACTICAL_SCAN</div>
+  
+  <video id="v" playsinline></video>
+  <canvas id="c"></canvas>
 
   <script type="module">
-    const videoElement = document.getElementById('input_video');
-    const canvasElement = document.getElementById('output_canvas');
-    const canvasCtx = canvasElement.getContext('2d');
-    
-    // HUD Elements to Update
-    const threatText = document.getElementById('threat-level');
-    const targetText = document.getElementById('target-status');
-    const alertBox = document.getElementById('alert-box');
+    const v = document.getElementById('v');
+    const c = document.getElementById('c');
+    const ctx = c.getContext('2d');
+    const btn = document.getElementById('btn-start');
+    const alertBox = document.getElementById('alert');
 
-    // Analisis Data Variables
-    let history = { rWrist: [], lWrist: [], rAnkle: [], lAnkle: [] };
-    const maxHistory = 5; // Simpan 5 frame terakhir untuk hitung kecepatan
-    const speedThreshold = 0.12; // Sensitivitas prediksi serangan (makin kecil makin sensitif)
+    let prevPos = null;
 
-    // Fungsi Menggambar Sudut Target ala I.R.I.S.
-    function drawTargetCorners(ctx, x, y, w, h, color) {
-      const l = 20; // Panjang garis sudut
-      ctx.strokeStyle = color; ctx.lineWidth = 3;
-      ctx.shadowBlur = 10; ctx.shadowColor = color;
-      
-      ctx.beginPath(); // Top Left
-      ctx.moveTo(x, y+l); ctx.lineTo(x, y); ctx.lineTo(x+l, y); ctx.stroke();
-      ctx.beginPath(); // Top Right
-      ctx.moveTo(x+w-l, y); ctx.lineTo(x+w, y); ctx.lineTo(x+w, y+l); ctx.stroke();
-      ctx.beginPath(); // Bottom Left
-      ctx.moveTo(x, y+h-l); ctx.lineTo(x, y+h); ctx.lineTo(x+l, y+h); ctx.stroke();
-      ctx.beginPath(); // Bottom Right
-      ctx.moveTo(x+w-l, y+h); ctx.lineTo(x+w, y+h); ctx.lineTo(x+w, y+h-l); ctx.stroke();
-      
-      ctx.shadowBlur = 0; // Reset
-    }
-
-    // Fungsi Utama yang dipanggil setiap frame
     function onResults(results) {
-      // Set Canvas Fullscreen
-      canvasElement.width = window.innerWidth;
-      canvasElement.height = window.innerHeight;
-
-      canvasCtx.save();
-      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
-      
-      // 1. Gambar Video Asli
-      canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+      c.width = window.innerWidth; c.height = window.innerHeight;
+      ctx.save();
+      ctx.clearRect(0,0,c.width,c.height);
+      ctx.drawImage(results.image, 0,0,c.width,c.height);
 
       if (results.poseLandmarks) {
-        targetText.innerText = "LOCKED";
-        
-        // --- A. HITUNG BOUNDING BOX (KOTAK TARGET) ---
-        let minX = canvasElement.width, minY = canvasElement.height, maxX = 0, maxY = 0;
-        results.poseLandmarks.forEach(lm => {
-          if(lm.visibility > 0.5) {
-            const px = lm.x * canvasElement.width;
-            const py = lm.y * canvasElement.height;
-            if(px < minX) minX = px; if(py < minY) minY = py;
-            if(px > maxX) maxX = px; if(py > maxY) maxY = py;
+        const nose = results.poseLandmarks[0];
+        const rWrist = results.poseLandmarks[16];
+
+        // Hitung Kecepatan untuk Prediksi Serangan
+        if (prevPos) {
+          const speed = Math.abs(rWrist.y - prevPos.y);
+          if (speed > 0.15) { // Threshold serangan
+            alertBox.style.display = "block";
+            ctx.strokeStyle = "red";
+          } else {
+            alertBox.style.display = "none";
+            ctx.strokeStyle = "#0ffff";
           }
-        });
-        // Tambah padding kotak
-        const p = 40; minX-=p; minY-=p; maxX+=p; maxY+=p;
-        const rectW = maxX - minX; const rectH = maxY - minY;
-
-        // --- B. LOGIKA PREDIKSI GERAKAN (STRIKE/KICK DETECT) ---
-        // Simpan titik ekstremitas (ujung tangan/kaki)
-        const currentPoints = {
-          rWrist: results.poseLandmarks[16],
-          lWrist: results.poseLandmarks[15],
-          rAnkle: results.poseLandmarks[28],
-          lAnkle: results.poseLandmarks[27]
-        };
-
-        let isAttacking = false;
-
-        // Cek kecepatan setiap titik dibanding frame sebelumnya
-        for (let key in currentPoints) {
-          if (history[key].length > 0 && currentPoints[key].visibility > 0.5) {
-            const prev = history[key][history[key].length - 1];
-            // Hitung jarak gerak (Pythagoras)
-            const dist = Math.sqrt(Math.pow(currentPoints[key].x - prev.x, 2) + Math.pow(currentPoints[key].y - prev.y, 2));
-            
-            if (dist > speedThreshold) { isAttacking = true; break; }
-          }
-          // Update History
-          history[key].push({x: currentPoints[key].x, y: currentPoints[key].y});
-          if (history[key].length > maxHistory) history[key].shift();
         }
+        prevPos = {y: rWrist.y};
 
-        // --- C. GAMBAR HUD BERDASARKAN STATUS THREAT ---
-        let uiColor = "#0ffff"; // Default Teal
-        if (isAttacking) {
-          uiColor = "#ff0000"; // Red Alert
-          threatText.innerText = "HIGH"; threatText.style.color = "red";
-          alertBox.style.display = "block";
-          
-          // Efek layar merah kedip ala I.R.I.S.
-          canvasCtx.fillStyle = "rgba(255,0,0,0.15)";
-          canvasCtx.fillRect(0,0,canvasElement.width,canvasElement.height);
-        } else {
-          threatText.innerText = "LOW"; threatText.style.color = "#0f0";
-          alertBox.style.display = "none";
-        }
-
-        // 1. Gambar Kotak Target Dinamis
-        drawTargetCorners(canvasCtx, minX, minY, rectW, rectH, uiColor);
-        
-        // 2. Teks Label Target
-        canvasCtx.fillStyle = uiColor; canvasCtx.font = "bold 14px Courier New";
-        canvasCtx.fillText("TARGET_ID: HUMAN_01", minX, minY - 15);
-        canvasCtx.font = "10px Courier New";
-        canvasCtx.fillText(`STATUS: ${isAttacking ? 'ATTACKING' : 'STANDBY'}`, minX, minY - 3);
-
-        // 3. Gambar Skeleton (Garis & Titik Pindaian)
-        drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: uiColor, lineWidth: 1});
-        // Gambar titik sendi kecil berpendar
-        results.poseLandmarks.forEach(lm => {
-          if(lm.visibility > 0.5) {
-            canvasCtx.beginPath();
-            canvasCtx.arc(lm.x * canvasElement.width, lm.y * canvasElement.height, 2, 0, 2*Math.PI);
-            canvasCtx.fillStyle = (lm.visibility > 0.8) ? uiColor : "rgba(0,255,255,0.3)";
-            ctx.shadowBlur = 5; ctx.shadowColor = uiColor;
-            canvasCtx.fill();
-            ctx.shadowBlur = 0;
-          }
-        });
-
-      } else {
-        targetText.innerText = "SEARCHING";
-        threatText.innerText = "NONE"; threatText.style.color = "#0ffff";
-        alertBox.style.display = "none";
+        // Gambar HUD Sederhana (Garis Tipis agar tidak lag)
+        ctx.lineWidth = 2;
+        ctx.strokeRect(nose.x*c.width-50, nose.y*c.height-50, 100, 100);
+        ctx.fillStyle = "#0ffff";
+        ctx.fillText("TARGET_LOCKED", nose.x*c.width-45, nose.y*c.height-55);
       }
-      canvasCtx.restore();
+      ctx.restore();
     }
 
-    // --- SETUP MEDIAPIPE POSE ---
-    const pose = new Pose({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
-    });
-
-    pose.setOptions({
-      modelComplexity: 0, // 0 = Paling ringan untuk HP, 1 = Seimbang, 2 = Akurat/Berat
-      smoothLandmarks: true,
-      minDetectionConfidence: 0.5,
-      minTrackingConfidence: 0.5
-    });
-
+    const pose = new Pose({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`});
+    pose.setOptions({ modelComplexity: 0, smoothLandmarks: true, minDetectionConfidence: 0.5 });
     pose.onResults(onResults);
 
-    // --- SETUP CAMERA ---
-    const camera = new Camera(videoElement, {
-      onFrame: async () => {
-        await pose.send({image: videoElement});
-      },
-      // Resolusi kamera disesuaikan agar enteng di HP
-      width: 480, 
-      height: 360
-    });
-
-    camera.start().catch(err => {
-      alert("ERROR: Kamera diblokir! Gunakan Port Forwarding USB atau HTTPS.");
-    });
+    btn.onclick = () => {
+      btn.style.display = 'none';
+      const cam = new Camera(v, {
+        onFrame: async () => { await pose.send({image: v}); },
+        width: 320, height: 240, // Resolusi rendah agar TIDAK LAG
+        facingMode: "environment" // PAKAI KAMERA BELAKANG
+      });
+      cam.start();
+      document.documentElement.requestFullscreen();
+    };
   </script>
 </body>
 </html>
